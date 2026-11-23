@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyforgeui"
-version = "1.0.0"
+version = "1.1.0"
 description = "A modular, zero-leak, game-ready GUI widget and container library built on top of Pygame."
 readme = "README.md"
 requires-python = ">=3.10"
