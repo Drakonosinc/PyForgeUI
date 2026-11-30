@@ -1,23 +1,39 @@
 import pygame
 from ..Behavior.Mouse_collision import MouseCollision
+from .._utils import get_default_font, normalize_color, validate_config_keys
+
+_TOOLTIP_KEYS = frozenset({
+    "font",
+    "text",
+    "color",
+    "color_back",
+    "border_color",
+    "border",
+    "padding",
+    "delay_ms",
+    "offset",
+    "target",
+})
 
 
 class Tooltip(MouseCollision):
     """Floating tooltip widget that renders after a hover delay or on demand."""
 
     def __init__(self, config: dict) -> None:
-        config.setdefault("position", (0, 0))
-        super().__init__(config)
-        self.font: pygame.font.Font = config.get("font", pygame.font.Font(None, 20))
-        self.text: str = config.get("text", "")
-        self.color: tuple = config.get("color", (255, 255, 255))
-        self.color_back: tuple = config.get("color_back", (35, 38, 45))
-        self.border_color: tuple = config.get("border_color", (255, 199, 51))
-        self.border: int = config.get("border", 1)
-        self.padding: int = config.get("padding", 6)
-        self.delay_ms: int = config.get("delay_ms", 350)
-        self.offset: tuple[int, int] = config.get("offset", (14, 18))
-        self.target = config.get("target", None)
+        cfg = dict(config)
+        validate_config_keys("Tooltip", cfg, _TOOLTIP_KEYS)
+        cfg.setdefault("position", (0, 0))
+        super().__init__(cfg)
+        self.font: pygame.font.Font = cfg.get("font") or get_default_font(20)
+        self.text: str = str(cfg.get("text", ""))
+        self.color: tuple = normalize_color(cfg.get("color", (255, 255, 255)))
+        self.color_back: tuple = normalize_color(cfg.get("color_back", (35, 38, 45)))
+        self.border_color: tuple = normalize_color(cfg.get("border_color", (255, 199, 51)))
+        self.border: int = cfg.get("border", 1)
+        self.padding: int = cfg.get("padding", 6)
+        self.delay_ms: int = cfg.get("delay_ms", 350)
+        self.offset: tuple[int, int] = cfg.get("offset", (14, 18))
+        self.target = cfg.get("target", None)
         self._hover_start_time: int | None = None
         self._update_surfaces()
 
@@ -34,22 +50,27 @@ class Tooltip(MouseCollision):
         for surf in self._line_surfaces:
             self._box_surface.blit(surf, (self.padding, y_cursor))
             y_cursor += surf.get_height()
-        self.rect = pygame.Rect(self.position[0], self.position[1], width, height)
+        self.rect = pygame.Rect(int(self.position[0]), int(self.position[1]), width, height)
 
     def set_text(self, text: str) -> None:
-        if text != self.text:
-            self.text = text
+        t = str(text)
+        if t != self.text:
+            self.text = t
             self._update_surfaces()
 
     def change_item(self, config: dict) -> None:
-        self.text = config.get("text", self.text)
-        self.color = config.get("color", self.color)
-        self.color_back = config.get("color_back", self.color_back)
-        self.border_color = config.get("border_color", self.border_color)
+        if "text" in config:
+            self.text = str(config["text"])
+        if "color" in config:
+            self.color = normalize_color(config["color"])
+        if "color_back" in config:
+            self.color_back = normalize_color(config["color_back"])
+        if "border_color" in config:
+            self.border_color = normalize_color(config["border_color"])
         self._update_surfaces()
 
     def draw_at(self, mouse_pos: tuple[int, int], text: str | None = None) -> None:
-        if text is not None and text != self.text:
+        if text is not None and str(text) != self.text:
             self.set_text(text)
         if not self.text:
             return

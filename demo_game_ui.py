@@ -435,7 +435,7 @@ class GameUIDemo:
             "position": (972, 448, 18, 195),
             "type_of_orientation": "vertical",
             "thumb_height": 42,
-            "scroll_area": quest_panel.rect,
+            "scroll_area": quest_panel.rect.copy(),
             "tooltip": "Drag or use Mouse Wheel to scroll through active quests",
         })
 

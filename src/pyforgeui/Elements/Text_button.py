@@ -1,23 +1,35 @@
 import pygame
 from ..Behavior.Element_behavior import ElementBehavior
 from ..VisualFX import RetroVisualFX
-from .Text import Text
+from .._utils import compute_dt, normalize_color, step_toward, validate_config_keys
+from .Text import Text, _TEXT_KEYS
+
+_TEXT_BUTTON_KEYS = _TEXT_KEYS | frozenset({"hover_bg", "stepper_style", "selected"})
 
 
 class TextButton(Text, ElementBehavior):
     _STEPPER_GLYPHS = {"<", ">", "Λ", "v", "▲", "▼"}
 
     def __init__(self, config: dict):
+        if type(self) is TextButton:
+            validate_config_keys("TextButton", config, _TEXT_BUTTON_KEYS)
+        cfg = dict(config)
+        cfg.setdefault("detect_mouse", True)
         self._hover_anim: float = 0.0
-        self.hover_bg: bool = config.get("hover_bg", True)
-        Text.__init__(self, config)
-        ElementBehavior.__init__(self, config)
+        self._anim_last_tick: int | None = None
+        self.hover_bg: bool = cfg.get("hover_bg", True)
+        self.stepper_style: bool | None = cfg.get("stepper_style", None)
+        self.selected_style: bool | None = cfg.get("selected", None)
+        Text.__init__(self, cfg)
+        ElementBehavior.__init__(self, cfg)
 
     def _is_combo_chevron(self) -> bool:
         owner = getattr(self, "_owner_popup", None)
         return owner is not None and getattr(owner, "button_dropdown", None) is self
 
     def _is_stepper_button(self) -> bool:
+        if self.stepper_style is not None:
+            return bool(self.stepper_style) and not self._is_combo_chevron()
         return str(self.text).strip() in self._STEPPER_GLYPHS and not self._is_combo_chevron()
 
     def _draw_modern_backdrop(self) -> None:
@@ -28,10 +40,8 @@ class TextButton(Text, ElementBehavior):
 
         is_hovered = bool(self.states.get("is_hovered", False)) and self.detect_mouse
         target = 1.0 if is_hovered else 0.0
-        if abs(self._hover_anim - target) > 0.01:
-            self._hover_anim += (target - self._hover_anim) * 0.32
-        else:
-            self._hover_anim = target
+        dt, self._anim_last_tick = compute_dt(self._anim_last_tick)
+        self._hover_anim = step_toward(self._hover_anim, target, 0.32, dt)
 
         vis_rect = self.get_visual_rect()
 
@@ -46,8 +56,11 @@ class TextButton(Text, ElementBehavior):
             return
 
         if self.hover_bg:
-            c_rgb = RetroVisualFX.normalize_color(self.color)
-            is_selected = c_rgb in ((135, 206, 235), (56, 189, 248)) and len(str(self.text).strip()) > 3
+            c_rgb = normalize_color(self.color)
+            if self.selected_style is not None:
+                is_selected = bool(self.selected_style)
+            else:
+                is_selected = c_rgb in ((135, 206, 235), (56, 189, 248)) and len(str(self.text).strip()) > 3
             if self._hover_anim > 0.02 or is_selected:
                 RetroVisualFX.draw_hover_pill(
                     self.screen,
@@ -59,6 +72,33 @@ class TextButton(Text, ElementBehavior):
                     is_selected=is_selected,
                 )
 
+    def events(self, event: pygame.event.Event) -> bool:
+        return self.handle_button_event(event)
+
+    def _draw_body(self) -> None:
+        mouse_pos = self.get_mouse_pos()
+        suppress_hover = bool(getattr(self, "_ui_suppress_hover", False))
+        eff_enabled = self._is_effectively_enabled()
+        if eff_enabled and not suppress_hover and self.detect_mouse and isinstance(self.rect, pygame.Rect):
+            self.states["is_hovered"] = (
+                not self._is_occluded_by_popup(self.rect, mouse_pos)
+                and self.rect.collidepoint(mouse_pos)
+            )
+        else:
+            self.states["is_hovered"] = False
+
+        self._draw_modern_backdrop()
+        self._blit_normal()
+        if self.detect_mouse:
+            self.mouse_collision(self.rect, mouse_pos, self.draw_hover_effect)
+        if self.pressed:
+            if self._managed_by_events:
+                self._tick_repeat_hold(mouse_pos)
+                if self.states.get("active", False):
+                    self.draw_pressed_effect()
+            else:
+                self._draw_fallback_poll(self.rect, mouse_pos)
+
     def draw(self):
         if not getattr(self, "visible", True):
             return
@@ -68,7 +108,7 @@ class TextButton(Text, ElementBehavior):
                 self.states["active"] = False
             return
 
-        vp = getattr(self, "_scroll_viewport", None)
+        vp = self._get_clip_rect()
         if isinstance(vp, pygame.Rect):
             if isinstance(self.rect, pygame.Rect) and not vp.colliderect(self.rect):
                 self.states["is_hovered"] = False
@@ -76,39 +116,15 @@ class TextButton(Text, ElementBehavior):
                     self.states["active"] = False
                 return
             prev_clip = self.screen.get_clip()
-            self.screen.set_clip(vp)
+            eff = prev_clip.clip(vp) if (prev_clip and prev_clip.width > 0 and prev_clip.height > 0) else vp
+            self.screen.set_clip(eff)
             try:
-                if self.detect_mouse and isinstance(self.rect, pygame.Rect):
-                    self.states["is_hovered"] = (
-                        not self._is_occluded_by_popup(self.rect, self.get_mouse_pos())
-                        and self.rect.collidepoint(self.get_mouse_pos())
-                    )
-                else:
-                    self.states["is_hovered"] = False
-                self._draw_modern_backdrop()
-                self._blit_normal()
-                if self.detect_mouse:
-                    self.mouse_collision(self.rect, self.get_mouse_pos(), self.draw_hover_effect)
-                if self.pressed:
-                    self.pressed_button(self.rect, pygame.mouse.get_pressed(), self.get_mouse_pos())
+                self._draw_body()
             finally:
                 self.screen.set_clip(prev_clip)
             return
 
-        if self.detect_mouse and isinstance(self.rect, pygame.Rect):
-            self.states["is_hovered"] = (
-                not self._is_occluded_by_popup(self.rect, self.get_mouse_pos())
-                and self.rect.collidepoint(self.get_mouse_pos())
-            )
-        else:
-            self.states["is_hovered"] = False
-
-        self._draw_modern_backdrop()
-        self._blit_normal()
-        if self.detect_mouse:
-            self.mouse_collision(self.rect, self.get_mouse_pos(), self.draw_hover_effect)
-        if self.pressed:
-            self.pressed_button(self.rect, pygame.mouse.get_pressed(), self.get_mouse_pos())
+        self._draw_body()
 
     def change_item(self, config: dict):
         super().change_item(config)

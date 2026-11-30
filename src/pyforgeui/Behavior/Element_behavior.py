@@ -1,5 +1,4 @@
 import pygame
-from pygame.locals import *
 from .Mouse_collision import MouseCollision
 from .Pressed_button import PressedButton
 
@@ -7,25 +6,60 @@ from .Pressed_button import PressedButton
 class ElementBehavior(MouseCollision, PressedButton):
     """Unified base behavior for all interactive PyForgeUI widgets."""
 
-    _timer_initialized = False
+    _timer_initialized: bool = False
+    _custom_event_id: int | None = None
 
     def __init__(self, config: dict) -> None:
         MouseCollision.__init__(self, config)
         PressedButton.__init__(self, config)
-        self.new_events(time=config.get("time", 500))
+        if "focusable" not in config:
+            self.focusable = True
+        self._has_explicit_timer = bool(config.get("enable_timer", False))
+        self.new_events(time=config.get("time", 500), start_timer=self._has_explicit_timer)
 
     def events(self, event: pygame.event.Event) -> bool:
         """Process a Pygame event. Returns True if the event was consumed by this widget."""
+        self._managed_by_events = True
         return False
 
+    def activate(self) -> None:
+        """Programmatic activation hook used by keyboard and gamepad navigation."""
+        if self._is_effectively_enabled():
+            if self.sound_touch:
+                self.sound_touch.play(loops=0)
+            self.execute_commands()
+
+    def cancel_interaction(self) -> None:
+        """Cancels any in-progress drag, press, focus, or listening state cleanly."""
+        self.states["active"] = False
+        self.states["presses_touch"] = True
+        self.states["click_time"] = None
+        if hasattr(self, "dragging"):
+            self.dragging = False
+
     def reactivate_pressed(self, event: pygame.event.Event) -> None:
-        if event.type == self.EVENT_NEW and not self.states.get("active", False):
+        if self.EVENT_NEW is not None and event.type == self.EVENT_NEW and not self.states.get("active", False):
             self.states["presses_touch"] = True
 
-    def new_events(self, time: int) -> None:
-        self.EVENT_NEW = pygame.USEREVENT + self.define_event()
-        if not ElementBehavior._timer_initialized or time != 500:
-            pygame.time.set_timer(self.EVENT_NEW, time)
+    def new_events(self, time: int = 500, start_timer: bool = False) -> None:
+        if type(self).define_event is ElementBehavior.define_event:
+            if not start_timer:
+                self.EVENT_NEW = None
+                return
+            if ElementBehavior._custom_event_id is None:
+                try:
+                    cid = pygame.event.custom_type()
+                    if cid == pygame.USEREVENT + 1:
+                        cid = pygame.event.custom_type()
+                    ElementBehavior._custom_event_id = cid
+                except pygame.error:
+                    ElementBehavior._custom_event_id = pygame.USEREVENT + 20
+            self.EVENT_NEW = ElementBehavior._custom_event_id
+        else:
+            self.EVENT_NEW = pygame.USEREVENT + self.define_event()
+
+        if start_timer and not ElementBehavior._timer_initialized and self.EVENT_NEW is not None:
+            pygame.time.set_timer(self.EVENT_NEW, int(time))
             ElementBehavior._timer_initialized = True
 
     def define_event(self) -> int:
